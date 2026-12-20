@@ -1,8 +1,8 @@
 org 0x7E00
 bits 16
 
-BOOT_ATTR   equ 0x0A            ; light green on black (boot banner only)
-CLI_ATTR    equ 0x07            ; light grey / black-and-white CLI text
+BOOT_ATTR   equ 0x0A
+CLI_ATTR    equ 0x07
 BUF_MAX     equ 63
 VGA_CELLS   equ 80 * 25
 VGA_BYTES   equ VGA_CELLS * 2
@@ -12,7 +12,6 @@ cli_entry:
     mov ds, ax
     mov es, ax
 
-    ; Set 80x25 text mode and ensure hardware cursor is enabled
     mov ax, 0x0003
     int 0x10
 
@@ -23,7 +22,6 @@ cli_entry:
     mov word [cursor], 0
     call sync_cursor
 
-    ; Boot phase banner stays light green
     mov si, banner
     mov ah, BOOT_ATTR
     call print_str_attr
@@ -36,16 +34,16 @@ main_loop:
     mov byte [cmd_len], 0
 
 read_key:
-    mov ah, 0x00                ; blocking BIOS keyboard read
+    mov ah, 0x00
     int 0x16
 
-    cmp al, 0x0D                ; Enter
+    cmp al, 0x0D
     je handle_enter
 
-    cmp al, 0x08                ; Backspace
+    cmp al, 0x08
     je handle_backspace
 
-    cmp al, 0x20                ; ignore non-printable
+    cmp al, 0x20
     jb read_key
 
     mov bl, [cmd_len]
@@ -83,31 +81,31 @@ handle_enter:
     cmp byte [cmd_len], 0
     je main_loop
 
-    ; Compare "help"
     mov si, cmd_buf
     mov di, cmd_help
     call streq
     je do_help
 
-    ; Compare "clear"
     mov si, cmd_buf
     mov di, cmd_clear
     call streq
     je do_clear
 
-    ; Compare "about"
     mov si, cmd_buf
     mov di, cmd_about
     call streq
     je do_about
 
-    ; Compare "cd"
     mov si, cmd_buf
     mov di, cmd_cd
     call streq
     je do_cd
 
-    ; Compare "echo " prefix
+    mov si, cmd_buf
+    mov di, cmd_shutdown
+    call streq
+    je do_shutdown
+
     mov si, cmd_buf
     mov di, cmd_echo_pfx
     mov cx, 5
@@ -143,13 +141,43 @@ do_cd:
     call newline
     jmp main_loop
 
+do_shutdown:
+    mov si, msg_shutdown
+    call print_str
+    call newline
+
+    ; 1. APM BIOS connect + power off (real mode)
+    mov ax, 0x5301
+    xor bx, bx
+    int 0x15
+
+    mov ax, 0x530E
+    xor bx, bx
+    mov cx, 0x0102
+    int 0x15
+
+    mov ax, 0x5307
+    mov bx, 0x0001
+    mov cx, 0x0003
+    int 0x15
+
+    ; 2. QEMU / ACPI PM1a_CNT S5 fallback
+    mov dx, 0x0604
+    mov ax, 0x2000
+    out dx, ax
+
+    ; 3. Halt CPU if firmware leaves power on
+    cli
+.halt_loop:
+    hlt
+    jmp .halt_loop
+
 do_echo:
     mov si, cmd_buf + 5
     call print_str
     call newline
     jmp main_loop
 
-; --- VGA & Cursor Helpers ---
 clear_vga:
     push ax
     push cx
@@ -171,18 +199,18 @@ sync_cursor:
     push bx
     push dx
     mov ax, [cursor]
-    shr ax, 1                   ; byte offset -> character index (0..1999)
+    shr ax, 1
     mov bx, ax
 
     mov dx, 0x3D4
-    mov al, 0x0F                ; cursor low byte
+    mov al, 0x0F
     out dx, al
     inc dx
     mov al, bl
     out dx, al
 
     dec dx
-    mov al, 0x0E                ; cursor high byte
+    mov al, 0x0E
     out dx, al
     inc dx
     mov al, bh
@@ -199,7 +227,7 @@ newline:
     push dx
     mov ax, [cursor]
     xor dx, dx
-    mov bx, 160                 ; 80 cols * 2 bytes
+    mov bx, 160
     div bx
     inc ax
     mul bx
@@ -221,7 +249,7 @@ print_str_attr:
     push ax
     push si
     push bx
-    mov bh, ah                  ; preserve requested attribute
+    mov bh, ah
 .loop:
     lodsb
     test al, al
@@ -271,13 +299,13 @@ streq:
     pop ax
     pop di
     pop si
-    cmp ax, ax                  ; ZF = 1
+    cmp ax, ax
     ret
 .ne:
     pop ax
     pop di
     pop si
-    or al, 1                    ; ZF = 0
+    or al, 1
     ret
 
 strneq:
@@ -301,32 +329,33 @@ strneq:
     pop cx
     pop di
     pop si
-    cmp ax, ax                  ; ZF = 1
+    cmp ax, ax
     ret
 .ne:
     pop ax
     pop cx
     pop di
     pop si
-    or al, 1                    ; ZF = 0
+    or al, 1
     ret
 
-cursor      dw 0
-cmd_len     db 0
-cmd_buf     times 64 db 0
+cursor       dw 0
+cmd_len      db 0
+cmd_buf      times 64 db 0
 
-banner      db "BehalaOS CLI v0.2", 0
-prompt      db "behala> ", 0
-cmd_help    db "help", 0
-cmd_clear   db "clear", 0
-cmd_about   db "about", 0
-cmd_cd      db "cd", 0
+banner       db "BehalaOS CLI v0.3", 0
+prompt       db "behala> ", 0
+cmd_help     db "help", 0
+cmd_clear    db "clear", 0
+cmd_about    db "about", 0
+cmd_cd       db "cd", 0
+cmd_shutdown db "shutdown", 0
 cmd_echo_pfx db "echo ", 0
 
-msg_help    db "Commands: help, clear, about, cd, echo <txt>", 0
-msg_about   db "BehalaOS real-mode 0xB8000 CLI", 0
-msg_cd      db "No filesystem yet (RAM/ROM stage2)", 0
-msg_unknown db "Unknown command. Type 'help'.", 0
+msg_help     db "Commands: help, clear, about, cd, shutdown, echo <txt>", 0
+msg_about    db "BehalaOS real-mode 0xB8000 CLI", 0
+msg_cd       db "No filesystem yet (RAM/ROM stage2)", 0
+msg_shutdown db "Shutting down BehalaOS...", 0
+msg_unknown  db "Unknown command. Type 'help'.", 0
 
-; Pad to a multiple of 512 bytes (matches boot_mbr.asm loading 2 sectors)
 times ((($ - $$ + 511) / 512) * 512) - ($ - $$) db 0
