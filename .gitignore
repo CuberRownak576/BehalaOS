@@ -1,0 +1,7 @@
+*.bin
+*.img
+*.vdi
+*.iso
+*.elf
+serial.log
+iso/
