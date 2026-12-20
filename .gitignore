@@ -5,3 +5,4 @@
 *.elf
 serial.log
 iso/
+*.o
